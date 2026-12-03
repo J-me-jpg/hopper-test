@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0d">
+<title>Hopper · banco di prova</title>
+<style>
+:root{--bg:#0b0b0d;--ink:#f2f0ea;--mute:#9a978f;--acc:#ff7a1a;--ok:#3ccf8e;--ko:#ff4d5e;--card:#17171b}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,system-ui,Segoe UI,Roboto,sans-serif}
+button{font:inherit;color:inherit;border:0;border-radius:12px;min-height:44px;padding:0 16px;background:#26262c}
+button.on{background:var(--acc);color:#111;font-weight:700}
+button.si.on{background:var(--ok)}button.no.on{background:var(--ko);color:#fff}
+.primary{background:var(--acc);color:#111;font-weight:700;width:100%}
+input,textarea{font:16px/1.4 inherit;color:var(--ink);background:#111114;border:1px solid #333;border-radius:12px;padding:10px;width:100%}
+.muted{color:var(--mute)}.small{font-size:13px}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+/* start */
+#start{max-width:640px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 20px) 18px 40px}
+#start h1{font-size:34px;line-height:1.05;margin:8px 0}
+#start textarea{height:260px;font-size:13px}
+/* feed */
+#feed{display:none;height:100dvh;overflow-y:auto;scroll-snap-type:y mandatory;overscroll-behavior:contain}
+.card{position:relative;height:100dvh;scroll-snap-align:start;scroll-snap-stop:always;display:flex;flex-direction:column;background:#000}
+.stage{flex:1;position:relative;overflow:hidden}
+.stage iframe,.stage .ph{position:absolute;inset:0;width:100%;height:100%;border:0}
+.ph{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;padding:24px;text-align:center;color:var(--mute)}
+.tag{position:absolute;top:calc(env(safe-area-inset-top) + 10px);left:10px;z-index:3;background:#000a;padding:4px 10px;border-radius:99px;font-size:13px;pointer-events:none}
+.panel{background:var(--card);padding:10px 12px calc(env(safe-area-inset-bottom) + 10px);display:grid;gap:8px}
+.auto{font-size:13px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 14px}
+.auto b{color:var(--ink);font-weight:600}
+.q{display:grid;grid-template-columns:1fr auto auto;gap:6px;align-items:center;font-size:14px}
+.q button{min-height:36px;padding:0 14px}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.fix{display:grid;gap:10px;align-content:center}
+#results{padding:calc(env(safe-area-inset-top) + 20px) 18px 40px;overflow:auto;height:100dvh}
+#results pre{white-space:pre-wrap;font-size:12px;background:#111114;padding:12px;border-radius:12px}
+</style>
+</head>
+<body>
+
+<section id="start">
+  <p class="muted small">Hopper · banco di prova dello streaming</p>
+  <h1>Quanto bene si guardano i video senza scaricarli?</h1>
+  <p class="muted">Scorri in verticale come su TikTok. Per ogni video la pagina misura da sola i tempi; tu rispondi a 3–4 domande con un tocco. Alla fine copi i risultati e li mandi a Claude. Fallo su iPhone e su Android.</p>
+  <label class="small muted">Un link per riga (si possono aggiungere o togliere)</label>
+  <textarea id="links">https://www.tiktok.com/@storiedimarketing_/video/7714353461642399015
+https://www.tiktok.com/@_/video/7711008524347673876
+https://www.instagram.com/p/DgWKuAiDsxa/ carosello
+https://www.instagram.com/p/DgNC7q8DGvW/ carosello
+https://www.instagram.com/p/Dbpl09SCnjs/ carosello
+https://www.instagram.com/reel/DfsT_pmBcr0/ reel
+https://www.instagram.com/reel/DgYWnuAtWpm/ reel
+https://youtube.com/shorts/R3kQ82nCFtc
+https://youtube.com/shorts/bKlLr5KeLUk
+https://youtube.com/shorts/6ugMJIJIFAM
+https://youtu.be/QIgT0IXSH_w
+https://youtu.be/QQyFoVBtpoc</textarea>
+  <p class="small muted">Tipo previsto: le righe 3-5 sono caroselli, 6-7 reel. Se vuoi indicarlo tu, scrivi dopo il link: <b>carosello</b> o <b>reel</b>.</p>
+  <p id="filewarn" class="small" style="display:none;color:var(--ko)"><b>Attenzione:</b> hai aperto la pagina come file. Così i video non partono: va aperta dal suo indirizzo web (es. https://j-me-jpg.github.io/hopper-test/).</p>
+  <button class="primary" id="go">Inizia il test</button>
+</section>
+
+<main id="feed"></main>
+
+<section id="results" style="display:none">
+  <h1>Risultati</h1>
+  <p class="muted">Copia e incolla nella chat con Claude.</p>
+  <div class="row"><button class="primary" id="copy">Copia risultati</button><button id="back">Torna ai video</button></div>
+  <pre id="out"></pre>
+</section>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const T0=()=>performance.now();
+const device=/iPhone|iPad/.test(navigator.userAgent)?'iPhone':/Android/.test(navigator.userAgent)?'Android':'Altro';
+let items=[], ytReady=null, current=-1;
+if(location.protocol==='file:'||location.protocol==='content:'||location.protocol==='blob:')$('#filewarn').style.display='block';
+
+/* ---------- riconoscimento link ---------- */
+function parse(line,i){
+  const hint=/carosello/i.test(line)?'carosello':/reel/i.test(line)?'reel':'';
+  const url=(line.match(/https?:\/\/\S+/)||[''])[0];
+  let m, it={i,url,hint,kind:'?',id:'',status:'da risolvere',auto:{},ans:{},log:[]};
+  if(m=url.match(/(?:youtube\.com\/(?:shorts\/|watch\?v=|embed\/)|youtu\.be\/)([\w-]{11})/)){
+    it.kind=/shorts/.test(url)?'YouTube Short':'YouTube';it.id=m[1];it.status='ok';
+  }else if(m=url.match(/tiktok\.com\/.*\/video\/(\d+)/)){it.kind='TikTok';it.id=m[1];it.status='ok';}
+  else if(/tiktok\.com/.test(url)){it.kind='TikTok';}
+  else if(m=url.match(/instagram\.com\/(p|reel|reels|tv)\/([\w-]+)/)){
+    it.kind=hint==='carosello'||m[1]==='p'?'Instagram post':'Instagram reel';it.id=m[1].replace('reels','reel')+'/'+m[2];it.status='ok';
+  }else if(/instagram\.com/.test(url)){it.kind=hint==='carosello'?'Instagram post':hint==='reel'?'Instagram reel':'Instagram';}
+  if(!hint&&/instagram\.com\/share/.test(url)){it.kind=[2,3,4].includes(i)?'Instagram post':[5,6].includes(i)?'Instagram reel':'Instagram';}
+  return it;
+}
+
+async function resolveTikTok(it){
+  const t=T0();
+  try{
+    const r=await fetch('https://www.tiktok.com/oembed?url='+encodeURIComponent(it.url));
+    const j=await r.json();
+    const id=j.embed_product_id||((j.html||'').match(/data-video-id="(\d+)"/)||[])[1];
+    if(id){it.id=id;it.status='ok';it.auto.risolto=`sì, da solo (${Math.round(T0()-t)} ms)`;return true;}
+  }catch(e){it.log.push('oEmbed TikTok: '+e.message);}
+  it.auto.risolto='no, serve un server';return false;
+}
+
+/* ---------- card ---------- */
+const QS={
+  base:[['partito','Parte da solo (anche muto)?'],['audio','L’audio si attiva bene?'],['fluido','Scorrere è fluido?']],
+  carosello:[['sfoglia','Il carosello si sfoglia?']],
+  insta:[['blocco','Ti manda fuori / chiede di aprire Instagram?']]
+};
+function questions(it){
+  let q=[...QS.base];
+  if(it.kind==='Instagram post')q=[...q,...QS.carosello];
+  if(it.kind.startsWith('Instagram'))q=[...q,...QS.insta];
+  return q;
+}
+function cardHTML(it){
+  const q=questions(it).map(([k,l])=>`<div class="q" data-k="${k}"><span>${esc(l)}</span><button class="si">Sì</button><button class="no">No</button></div>`).join('');
+  return `<article class="card" data-i="${it.i}">
+    <div class="tag">${it.i+1}/${items.length} · ${esc(it.kind)}</div>
+    <div class="stage"><div class="ph">Caricamento…</div></div>
+    <div class="panel"><div class="auto"></div>${q}</div></article>`;
+}
+function renderAuto(it){
+  const a=it.auto, el=document.querySelector(`.card[data-i="${it.i}"] .auto`);
+  if(!el)return;
+  const p=[];
+  if(a.risolto)p.push(`link risolto: <b>${esc(a.risolto)}</b>`);
+  if(a.frame!=null)p.push(`player caricato: <b>${a.frame} ms</b>`);
+  if(a.pronto!=null)p.push(`pronto: <b>${a.pronto} ms</b>`);
+  if(a.play!=null)p.push(`in riproduzione: <b>${a.play} ms</b>`);
+  if(a.errore)p.push(`errore: <b>${esc(a.errore)}</b>`);
+  el.innerHTML=p.join('')||'misure in corso…';
+}
+
+function needFix(it,card){
+  const st=card.querySelector('.stage');
+  st.innerHTML=`<div class="ph fix"><b>Questo link di condivisione non si apre da qui.</b>
+  <span class="small">È già un risultato: nell'app vera serve un piccolo server che "risolve" il link. Per continuare il test: apri il link, copia l'indirizzo completo (con /p/, /reel/ o /video/) e incollalo qui sotto.</span>
+  <a href="${esc(it.url)}" target="_blank" rel="noopener" style="color:var(--acc)">Apri il link originale</a>
+  <input placeholder="Incolla l'indirizzo completo"><button class="primary">Usa questo link</button>
+  <p class="small msg" style="color:var(--ko);margin:0"></p></div>`;
+  st.querySelector('button').onclick=()=>{
+    const v=st.querySelector('input').value.trim(), msg=st.querySelector('.msg');
+    if(!v){msg.textContent='Incolla prima un indirizzo.';return;}
+    const n=parse(v+' '+(it.kind==='Instagram post'?'carosello':it.kind==='Instagram reel'?'reel':''),it.i);
+    if(n.status!=='ok'){msg.textContent='Questo è ancora il link di condivisione. Serve quello completo con /p/, /reel/ o /video/: aprilo dal browser del PC e copia l’indirizzo dalla barra. Altrimenti scorri avanti e salta questo video.';return;}
+    Object.assign(it,{id:n.id,status:n.status,url:v});
+    it.auto.risolto='no, risolto a mano';mount(it,true);
+  };
+}
+
+/* ---------- player ---------- */
+function loadYT(){
+  if(ytReady)return ytReady;
+  ytReady=new Promise(res=>{window.onYouTubeIframeAPIReady=res;const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';document.head.appendChild(s);});
+  return ytReady;
+}
+async function mount(it,force){
+  if(it.mounted&&!force)return; it.mounted=true;
+  const card=document.querySelector(`.card[data-i="${it.i}"]`), st=card.querySelector('.stage');
+  if(it.status!=='ok'&&it.kind==='TikTok') await resolveTikTok(it);
+  renderAuto(it);
+  if(it.status!=='ok')return needFix(it,card);
+  const t=T0(); it.t0=t;
+  if(it.kind.startsWith('YouTube')){
+    await loadYT();
+    st.innerHTML='<div></div>';
+    it.player=new YT.Player(st.firstChild,{videoId:it.id,width:'100%',height:'100%',
+      playerVars:{playsinline:1,mute:1,rel:0,loop:1,playlist:it.id,modestbranding:1},
+      events:{
+        onReady:()=>{it.auto.pronto=Math.round(T0()-t);renderAuto(it);if(current===it.i)play(it);},
+        onStateChange:e=>{if(e.data===1&&it.auto.play==null){it.auto.play=Math.round(T0()-(it.tPlay||t));renderAuto(it);}},
+        onError:e=>{it.auto.errore='YouTube '+e.data;renderAuto(it);}
+      }});
+    return;
+  }
+  let src='';
+  if(it.kind==='TikTok')src=`https://www.tiktok.com/player/v1/${it.id}?autoplay=0&loop=1&controls=1&progress_bar=1&play_button=1&volume_control=1&music_info=1&description=1&rel=0`;
+  else src=`https://www.instagram.com/${it.id}/embed/captioned/`;
+  st.innerHTML=`<iframe src="${esc(src)}" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe>`;
+  const f=st.firstChild; it.frame=f;
+  f.onload=()=>{it.auto.frame=Math.round(T0()-t);renderAuto(it);if(current===it.i)play(it);};
+}
+function tt(it,type,value){try{it.frame.contentWindow.postMessage({type,value,'x-tiktok-player':true},'*');}catch(e){}}
+function play(it){
+  it.tPlay=T0();
+  if(it.player&&it.player.playVideo)it.player.playVideo();
+  else if(it.kind==='TikTok'&&it.frame){tt(it,'mute');tt(it,'play');}
+}
+function pause(it){
+  if(it.player&&it.player.pauseVideo)it.player.pauseVideo();
+  else if(it.kind==='TikTok'&&it.frame)tt(it,'pause');
+}
+window.addEventListener('message',e=>{
+  if(!/tiktok\.com$/.test(new URL(e.origin).hostname))return;
+  let d=e.data; if(typeof d==='string'){try{d=JSON.parse(d)}catch(_){return}}
+  const it=items.find(x=>x.frame&&x.frame.contentWindow===e.source); if(!it||!d)return;
+  if(d.type==='onPlayerReady'&&it.auto.pronto==null){it.auto.pronto=Math.round(T0()-it.t0);if(current===it.i)play(it);}
+  if(d.type==='onStateChange'&&d.value===1&&it.auto.play==null)it.auto.play=Math.round(T0()-(it.tPlay||it.t0));
+  if(d.type==='onError')it.auto.errore='TikTok '+JSON.stringify(d.value);
+  renderAuto(it);
+});
+
+/* ---------- avvio ---------- */
+$('#go').onclick=()=>{
+  const lines=$('#links').value.split('\n').map(s=>s.trim()).filter(Boolean);
+  items=lines.map(parse);
+  $('#start').style.display='none';
+  const feed=$('#feed'); feed.style.display='block';
+  feed.innerHTML=items.map(cardHTML).join('')+
+    `<article class="card"><div class="ph" style="position:static;flex:1"><h2>Finito</h2><p>Hai provato ${items.length} contenuti su ${device}.</p><button class="primary" id="toRes">Vedi e copia i risultati</button></div></article>`;
+  $('#toRes').onclick=showResults;
+  feed.addEventListener('click',e=>{
+    const b=e.target.closest('.q button'); if(!b)return;
+    const q=b.closest('.q'), it=items[+b.closest('.card').dataset.i];
+    q.querySelectorAll('button').forEach(x=>x.classList.remove('on')); b.classList.add('on');
+    it.ans[q.dataset.k]=b.classList.contains('si')?'sì':'no';
+  });
+  const io=new IntersectionObserver(es=>{
+    es.forEach(en=>{
+      const i=en.target.dataset.i; if(i==null)return;
+      const it=items[+i];
+      if(en.isIntersecting&&en.intersectionRatio>0.6){
+        if(current>=0&&current!==it.i)pause(items[current]);
+        current=it.i; mount(it).then(()=>play(it));
+        [1,2].forEach(k=>items[it.i+k]&&mount(items[it.i+k])); /* precarica i prossimi due */
+      }
+    });
+  },{root:feed,threshold:[0.6]});
+  feed.querySelectorAll('.card[data-i]').forEach(c=>io.observe(c));
+};
+
+function showResults(){
+  const lines=[`HOPPER · banco di prova · ${device} · ${new Date().toLocaleString('it-IT')}`,navigator.userAgent,''];
+  items.forEach(it=>{
+    const a=it.auto, q=Object.entries(it.ans).map(([k,v])=>`${k}=${v}`).join(', ')||'nessuna risposta';
+    lines.push(`${it.i+1}. ${it.kind} — ${it.status==='ok'?'aperto':'NON aperto'}`);
+    lines.push(`   link risolto: ${a.risolto||(it.status==='ok'?'già diretto':'no')} | player: ${a.frame??'-'} ms | pronto: ${a.pronto??'-'} ms | play: ${a.play??'-'} ms${a.errore?' | errore: '+a.errore:''}`);
+    lines.push(`   risposte: ${q}`);
+    if(it.log.length)lines.push('   note: '+it.log.join('; '));
+  });
+  $('#out').textContent=lines.join('\n');
+  $('#feed').style.display='none'; $('#results').style.display='block';
+}
+$('#back').onclick=()=>{$('#results').style.display='none';$('#feed').style.display='block';};
+$('#copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText($('#out').textContent);$('#copy').textContent='Copiato ✓';}
+  catch(e){const r=document.createRange();r.selectNodeContents($('#out'));getSelection().removeAllRanges();getSelection().addRange(r);$('#copy').textContent='Seleziona e copia';}
+};
+}
+</script>
+</body>
+</html>
