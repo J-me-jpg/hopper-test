@@ -41,7 +41,7 @@ input,textarea{font:16px/1.4 inherit;color:var(--ink);background:#111114;border:
 <body>
 
 <section id="start">
-  <p class="muted small">Hopper · banco di prova dello streaming</p>
+  <p class="muted small">Hopper · banco di prova dello streaming · v2 (prova con audio)</p>
   <h1>Quanto bene si guardano i video senza scaricarli?</h1>
   <p class="muted">Scorri in verticale come su TikTok. Per ogni video la pagina misura da sola i tempi; tu rispondi a 3–4 domande con un tocco. Alla fine copi i risultati e li mandi a Claude. Fallo su iPhone e su Android.</p>
   <label class="small muted">Un link per riga (si possono aggiungere o togliere)</label>
@@ -131,6 +131,8 @@ function renderAuto(it){
   if(!el)return;
   const p=[];
   if(a.risolto)p.push(`link risolto: <b>${esc(a.risolto)}</b>`);
+  if(a.attesa!=null)p.push(`attesa vera: <b>${(a.attesa/1000).toFixed(1)} s</b>`);
+  if(a.suono)p.push(`audio: <b>${esc(a.suono)}</b>`);
   if(a.frame!=null)p.push(`player caricato: <b>${a.frame} ms</b>`);
   if(a.pronto!=null)p.push(`pronto: <b>${a.pronto} ms</b>`);
   if(a.play!=null)p.push(`in riproduzione: <b>${a.play} ms</b>`);
@@ -172,7 +174,7 @@ async function mount(it,force){
     await loadYT();
     st.innerHTML='<div></div>';
     it.player=new YT.Player(st.firstChild,{videoId:it.id,width:'100%',height:'100%',
-      playerVars:{playsinline:1,mute:1,rel:0,loop:1,playlist:it.id,modestbranding:1},
+      playerVars:{playsinline:1,mute:0,rel:0,loop:1,playlist:it.id,modestbranding:1},
       events:{
         onReady:()=>{it.auto.pronto=Math.round(T0()-t);renderAuto(it);if(current===it.i)play(it);},
         onStateChange:e=>{if(e.data===1&&it.auto.play==null){it.auto.play=Math.round(T0()-(it.tPlay||t));renderAuto(it);}},
@@ -185,13 +187,25 @@ async function mount(it,force){
   else src=`https://www.instagram.com/${it.id}/embed/captioned/`;
   st.innerHTML=`<iframe src="${esc(src)}" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe>`;
   const f=st.firstChild; it.frame=f;
-  f.onload=()=>{it.auto.frame=Math.round(T0()-t);renderAuto(it);if(current===it.i)play(it);};
+  f.onload=()=>{it.auto.frame=Math.round(T0()-t);if(current===it.i){markWait(it);play(it);}renderAuto(it);};
 }
 function tt(it,type,value){try{it.frame.contentWindow.postMessage({type,value,'x-tiktok-player':true},'*');}catch(e){}}
+function markWait(it){ /* attesa vera: da quando il video è sullo schermo a quando è pronto */
+  if(it.tVis!=null&&it.auto.attesa==null){it.auto.attesa=Math.max(0,Math.round(T0()-it.tVis));renderAuto(it);}
+}
 function play(it){
   it.tPlay=T0();
-  if(it.player&&it.player.playVideo)it.player.playVideo();
-  else if(it.kind==='TikTok'&&it.frame){tt(it,'mute');tt(it,'play');}
+  if(it.kind==='YouTube'){markWait(it);return;} /* video lunghi: si avviano a mano */
+  if(it.player&&it.player.playVideo){
+    markWait(it);
+    const p=it.player; p.unMute();p.setVolume(100);p.playVideo();
+    setTimeout(()=>{ /* se il browser blocca l'audio, riparte muto */
+      if(p.getPlayerState()!==1){p.mute();p.playVideo();it.auto.suono='bloccato dal browser';}
+      else it.auto.suono=p.isMuted()?'muto':'sì, da solo';
+      renderAuto(it);
+    },1500);
+  }
+  else if(it.kind==='TikTok'&&it.frame){tt(it,'unMute');tt(it,'play');}
 }
 function pause(it){
   if(it.player&&it.player.pauseVideo)it.player.pauseVideo();
@@ -201,8 +215,9 @@ window.addEventListener('message',e=>{
   if(!/tiktok\.com$/.test(new URL(e.origin).hostname))return;
   let d=e.data; if(typeof d==='string'){try{d=JSON.parse(d)}catch(_){return}}
   const it=items.find(x=>x.frame&&x.frame.contentWindow===e.source); if(!it||!d)return;
-  if(d.type==='onPlayerReady'&&it.auto.pronto==null){it.auto.pronto=Math.round(T0()-it.t0);if(current===it.i)play(it);}
-  if(d.type==='onStateChange'&&d.value===1&&it.auto.play==null)it.auto.play=Math.round(T0()-(it.tPlay||it.t0));
+  if(d.type==='onPlayerReady'&&it.auto.pronto==null){it.auto.pronto=Math.round(T0()-it.t0);if(current===it.i){markWait(it);play(it);}}
+  if(d.type==='onStateChange'&&d.value===1&&it.auto.play==null){it.auto.play=Math.round(T0()-(it.tPlay||it.t0));it.auto.suono=it.auto.suono||'chiesto con audio';}
+  if(d.type==='onMute')it.auto.suono=d.value?'muto':'sì';
   if(d.type==='onError')it.auto.errore='TikTok '+JSON.stringify(d.value);
   renderAuto(it);
 });
@@ -228,8 +243,9 @@ $('#go').onclick=()=>{
       const it=items[+i];
       if(en.isIntersecting&&en.intersectionRatio>0.6){
         if(current>=0&&current!==it.i)pause(items[current]);
-        current=it.i; mount(it).then(()=>play(it));
-        [1,2].forEach(k=>items[it.i+k]&&mount(items[it.i+k])); /* precarica i prossimi due */
+        current=it.i; if(it.tVis==null)it.tVis=T0();
+        mount(it).then(()=>{ if(it.player&&it.player.playVideo||it.auto.frame!=null)play(it); });
+        if(items[it.i+1])mount(items[it.i+1]); /* precarica solo il prossimo */
       }
     });
   },{root:feed,threshold:[0.6]});
@@ -237,11 +253,12 @@ $('#go').onclick=()=>{
 };
 
 function showResults(){
-  const lines=[`HOPPER · banco di prova · ${device} · ${new Date().toLocaleString('it-IT')}`,navigator.userAgent,''];
+  const lines=[`HOPPER · banco di prova v2 · ${device} · ${new Date().toLocaleString('it-IT')}`,navigator.userAgent,''];
   items.forEach(it=>{
     const a=it.auto, q=Object.entries(it.ans).map(([k,v])=>`${k}=${v}`).join(', ')||'nessuna risposta';
     lines.push(`${it.i+1}. ${it.kind} — ${it.status==='ok'?'aperto':'NON aperto'}`);
-    lines.push(`   link risolto: ${a.risolto||(it.status==='ok'?'già diretto':'no')} | player: ${a.frame??'-'} ms | pronto: ${a.pronto??'-'} ms | play: ${a.play??'-'} ms${a.errore?' | errore: '+a.errore:''}`);
+    lines.push(`   attesa vera: ${a.attesa!=null?(a.attesa/1000).toFixed(1)+' s':'-'} | audio: ${a.suono||'-'}`);
+    lines.push(`   link risolto: ${a.risolto||(it.status==='ok'?'già diretto':'no')} | player:${a.frame??'-'} ms | pronto: ${a.pronto??'-'} ms | play: ${a.play??'-'} ms${a.errore?' | errore: '+a.errore:''}`);
     lines.push(`   risposte: ${q}`);
     if(it.log.length)lines.push('   note: '+it.log.join('; '));
   });
